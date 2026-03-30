@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { BedState } from "@workspace/api-client-react/src/generated/api.schemas";
 
 type WSMessage = {
@@ -11,22 +11,32 @@ type WSMessage = {
   offlineMode?: boolean;
 };
 
+const MAX_RETRIES = 5;
+
 export function useWebSocket() {
   const [beds, setBeds] = useState<BedState[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
+  const retriesRef = useRef(0);
 
-  const connect = () => {
+  const connect = useCallback(() => {
+    if (retriesRef.current >= MAX_RETRIES) return;
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${protocol}//${window.location.host}/ws/vitals`;
 
-    const ws = new WebSocket(wsUrl);
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch {
+      return;
+    }
 
     ws.onopen = () => {
       setIsConnected(true);
+      retriesRef.current = 0;
     };
 
     ws.onmessage = (event) => {
@@ -42,7 +52,11 @@ export function useWebSocket() {
 
     ws.onclose = () => {
       setIsConnected(false);
-      reconnectTimeoutRef.current = setTimeout(connect, 3000);
+      retriesRef.current += 1;
+      if (retriesRef.current < MAX_RETRIES) {
+        const delay = Math.min(3000 * retriesRef.current, 15000);
+        reconnectTimeoutRef.current = setTimeout(connect, delay);
+      }
     };
 
     ws.onerror = () => {
@@ -50,17 +64,18 @@ export function useWebSocket() {
     };
 
     wsRef.current = ws;
-  };
+  }, []);
 
   useEffect(() => {
     connect();
     return () => {
       clearTimeout(reconnectTimeoutRef.current);
+      retriesRef.current = MAX_RETRIES;
       if (wsRef.current) {
         wsRef.current.close();
       }
     };
-  }, []);
+  }, [connect]);
 
   return { beds, isConnected };
 }
