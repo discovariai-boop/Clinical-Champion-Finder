@@ -1,15 +1,24 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Reflection OS - Living Digital Mirror API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: vitals
+    description: Patient vitals and state
+  - name: alerts
+    description: Alert management
+  - name: log
+    description: Immutable event log
+  - name: staff
+    description: Staff roster and cognitive load
+  - name: system
+    description: System controls
 paths:
   /healthz:
     get:
@@ -24,6 +33,206 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /state:
+    get:
+      operationId: getWardState
+      tags: [vitals]
+      summary: Get full ward state
+      description: Returns current state of all 4 beds including twin_state
+      responses:
+        "200":
+          description: Full ward state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WardState"
+
+  /beds/{bedId}:
+    get:
+      operationId: getBedState
+      tags: [vitals]
+      summary: Get single bed state
+      parameters:
+        - in: path
+          name: bedId
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Single bed state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BedState"
+        "404":
+          description: Bed not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /alerts:
+    get:
+      operationId: listAlerts
+      tags: [alerts]
+      summary: List active alerts
+      responses:
+        "200":
+          description: List of active alerts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Alert"
+
+  /alert/accept:
+    post:
+      operationId: acceptAlert
+      tags: [alerts]
+      summary: Accept an alert
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcceptAlertBody"
+      responses:
+        "200":
+          description: Alert accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        "404":
+          description: Alert not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /alert/escalate:
+    post:
+      operationId: escalateAlert
+      tags: [alerts]
+      summary: Escalate an alert to doctor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EscalateAlertBody"
+      responses:
+        "200":
+          description: Alert escalated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        "404":
+          description: Alert not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /alert/log-intervention:
+    post:
+      operationId: logIntervention
+      tags: [alerts]
+      summary: Log a manual intervention
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogInterventionBody"
+      responses:
+        "200":
+          description: Intervention logged
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventLogEntry"
+
+  /manual-trigger:
+    post:
+      operationId: manualTrigger
+      tags: [alerts]
+      summary: Fire a manual Code Blue
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ManualTriggerBody"
+      responses:
+        "200":
+          description: Manual trigger fired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+
+  /log:
+    get:
+      operationId: getEventLog
+      tags: [log]
+      summary: Get immutable event log
+      description: Returns last 50 events
+      responses:
+        "200":
+          description: Event log entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/EventLogEntry"
+
+  /staff:
+    get:
+      operationId: getStaff
+      tags: [staff]
+      summary: Get staff roster with cognitive load
+      responses:
+        "200":
+          description: Staff roster
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/StaffMember"
+
+  /toggle-offline:
+    post:
+      operationId: toggleOffline
+      tags: [system]
+      summary: Toggle offline simulation mode
+      responses:
+        "200":
+          description: Offline mode toggled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OfflineStatus"
+
+  /system-status:
+    get:
+      operationId: getSystemStatus
+      tags: [system]
+      summary: Get system status including offline mode
+      responses:
+        "200":
+          description: System status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemStatus"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +243,370 @@ components:
       required:
         - status
 
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+
+    TwinState:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [stable, warning, critical]
+        primaryIssue:
+          type: ["string", "null"]
+          enum: [respiratory, cardiac, manual, sepsis, null]
+        deteriorationScore:
+          type: number
+        predictedCriticalMinutes:
+          type: ["integer", "null"]
+        twinColor:
+          type: string
+          enum: [green, amber, red]
+        twinPulseRate:
+          type: number
+        twinGlowZone:
+          type: ["string", "null"]
+          enum: [chest, heart, full_body, null]
+        swarmValidated:
+          type: boolean
+        whyExplanation:
+          type: string
+        recommendedActions:
+          type: array
+          items:
+            type: string
+        swarmNote:
+          type: string
+      required:
+        - status
+        - primaryIssue
+        - deteriorationScore
+        - predictedCriticalMinutes
+        - twinColor
+        - twinPulseRate
+        - twinGlowZone
+        - swarmValidated
+        - whyExplanation
+        - recommendedActions
+        - swarmNote
+
+    VitalReading:
+      type: object
+      properties:
+        bedId:
+          type: string
+        patientName:
+          type: string
+        age:
+          type: integer
+        gender:
+          type: string
+        timestamp:
+          type: string
+        heartRate:
+          type: number
+        spo2:
+          type: number
+        systolicBp:
+          type: number
+        diastolicBp:
+          type: number
+        respiratoryRate:
+          type: number
+        temperature:
+          type: number
+        voiceDistressScore:
+          type: number
+        postureScore:
+          type: number
+        bedPressure:
+          type: number
+        roomCo2Ppm:
+          type: number
+        manualTrigger:
+          type: boolean
+      required:
+        - bedId
+        - patientName
+        - age
+        - gender
+        - timestamp
+        - heartRate
+        - spo2
+        - systolicBp
+        - diastolicBp
+        - respiratoryRate
+        - temperature
+        - voiceDistressScore
+        - postureScore
+        - bedPressure
+        - roomCo2Ppm
+        - manualTrigger
+
+    BedState:
+      type: object
+      properties:
+        bedId:
+          type: string
+        bedNumber:
+          type: integer
+        latestVitals:
+          $ref: "#/components/schemas/VitalReading"
+        twinState:
+          $ref: "#/components/schemas/TwinState"
+        activeAlertId:
+          type: ["string", "null"]
+        assignedStaffId:
+          type: ["string", "null"]
+        assignedStaffName:
+          type: ["string", "null"]
+        offlineMode:
+          type: boolean
+        trends:
+          $ref: "#/components/schemas/VitalTrends"
+      required:
+        - bedId
+        - bedNumber
+        - latestVitals
+        - twinState
+        - activeAlertId
+        - assignedStaffId
+        - assignedStaffName
+        - offlineMode
+        - trends
+
+    VitalTrends:
+      type: object
+      properties:
+        heartRate:
+          type: string
+          enum: [stable, rising, falling]
+        spo2:
+          type: string
+          enum: [stable, rising, falling]
+        systolicBp:
+          type: string
+          enum: [stable, rising, falling]
+        respiratoryRate:
+          type: string
+          enum: [stable, rising, falling]
+        temperature:
+          type: string
+          enum: [stable, rising, falling]
+      required:
+        - heartRate
+        - spo2
+        - systolicBp
+        - respiratoryRate
+        - temperature
+
+    WardState:
+      type: object
+      properties:
+        beds:
+          type: array
+          items:
+            $ref: "#/components/schemas/BedState"
+        offlineMode:
+          type: boolean
+        timestamp:
+          type: string
+      required:
+        - beds
+        - offlineMode
+        - timestamp
+
+    Alert:
+      type: object
+      properties:
+        alertId:
+          type: string
+        bedId:
+          type: string
+        patientName:
+          type: string
+        severity:
+          type: string
+          enum: [warning, critical]
+        primaryIssue:
+          type: ["string", "null"]
+        status:
+          type: string
+          enum: [active, accepted, escalated, resolved]
+        assignedToId:
+          type: ["string", "null"]
+        assignedToName:
+          type: ["string", "null"]
+        escalatedToId:
+          type: ["string", "null"]
+        escalatedToName:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+        acceptedAt:
+          type: ["string", "null"]
+        escalatedAt:
+          type: ["string", "null"]
+        swarmValidated:
+          type: boolean
+        swarmNote:
+          type: string
+        whyExplanation:
+          type: string
+        recommendedActions:
+          type: array
+          items:
+            type: string
+      required:
+        - alertId
+        - bedId
+        - patientName
+        - severity
+        - primaryIssue
+        - status
+        - assignedToId
+        - assignedToName
+        - escalatedToId
+        - escalatedToName
+        - createdAt
+        - acceptedAt
+        - escalatedAt
+        - swarmValidated
+        - swarmNote
+        - whyExplanation
+        - recommendedActions
+
+    EventLogEntry:
+      type: object
+      properties:
+        id:
+          type: string
+        timestamp:
+          type: string
+        bedId:
+          type: string
+        eventType:
+          type: string
+          enum: [detection, alert_fired, alert_accepted, alert_escalated, alert_resolved, manual_trigger, intervention, offline_toggle]
+        patientName:
+          type: string
+        staffId:
+          type: ["string", "null"]
+        staffName:
+          type: ["string", "null"]
+        details:
+          type: string
+        severity:
+          type: ["string", "null"]
+          enum: [warning, critical, null]
+      required:
+        - id
+        - timestamp
+        - bedId
+        - eventType
+        - patientName
+        - staffId
+        - staffName
+        - details
+        - severity
+
+    StaffMember:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+          enum: [nurse, doctor]
+        activeAlerts:
+          type: integer
+        shiftHours:
+          type: number
+        cognitiveLoadScore:
+          type: number
+      required:
+        - id
+        - name
+        - role
+        - activeAlerts
+        - shiftHours
+        - cognitiveLoadScore
+
+    AcceptAlertBody:
+      type: object
+      properties:
+        alertId:
+          type: string
+        staffId:
+          type: string
+      required:
+        - alertId
+        - staffId
+
+    EscalateAlertBody:
+      type: object
+      properties:
+        alertId:
+          type: string
+      required:
+        - alertId
+
+    LogInterventionBody:
+      type: object
+      properties:
+        bedId:
+          type: string
+        staffId:
+          type: string
+        details:
+          type: string
+      required:
+        - bedId
+        - staffId
+        - details
+
+    ManualTriggerBody:
+      type: object
+      properties:
+        bedId:
+          type: string
+      required:
+        - bedId
+
+    OfflineStatus:
+      type: object
+      properties:
+        offlineMode:
+          type: boolean
+        message:
+          type: string
+      required:
+        - offlineMode
+        - message
+
+    SystemStatus:
+      type: object
+      properties:
+        offlineMode:
+          type: boolean
+        uptime:
+          type: number
+        connectedClients:
+          type: integer
+        totalAlertsToday:
+          type: integer
+        criticalAlertsActive:
+          type: integer
+      required:
+        - offlineMode
+        - uptime
+        - connectedClients
+        - totalAlertsToday
+        - criticalAlertsActive

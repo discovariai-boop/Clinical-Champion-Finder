@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Reflection OS: Living Digital Mirror"
+version = "1.0.0"
+id = "artifacts/reflection-os"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 24030
+
+[services.development]
+run = "pnpm --filter @workspace/reflection-os run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/reflection-os", "run", "build" ]
+publicDir = "artifacts/reflection-os/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "24030"
+BASE_PATH = "/"

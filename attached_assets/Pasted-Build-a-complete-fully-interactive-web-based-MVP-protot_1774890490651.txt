@@ -1,0 +1,244 @@
+Build a complete, fully interactive web-based MVP prototype called "Reflection OS: Living Digital Mirror" — a sovereign South African hospital emergency patient monitoring system. This is a one-of-one system, not a Philips/GE clone. The star of the show is the Living Reflection Twin — a real-time animated visual avatar that embodies each patient's physiological state.
+
+====================
+TECH STACK
+====================
+- Backend: Python + FastAPI + WebSockets + SQLite (in-memory fallback OK)
+- Simulated MQTT: Use paho-mqtt OR a simple asyncio pub/sub if broker setup is complex
+- Frontend: Single-file React (CDN, no build step) OR plain HTML/CSS/JS — whichever Replit handles cleanest
+- 3D/2D Twin visual: HTML Canvas or SVG (animated) — NO external 3D libraries needed, keep it lightweight
+- All in one Repl if possible. Backend on port 8000, frontend served statically or on port 3000.
+
+====================
+SIMULATED EDGE NODE (Python script, runs as background task)
+====================
+Simulate 4 patient beds, each generating vitals every 2–3 seconds:
+- Bed 1 (Alice, 67F): Stable — all vitals normal
+- Bed 2 (James, 54M): Deteriorating — SpO2 starts at 95%, drops 0.3% every 5 seconds, eventually hitting 84%
+- Bed 3 (Priya, 78F): High HR — heart rate oscillates between 130–155 bpm
+- Bed 4 (Moses, 45M): Manual trigger scenario — vitals fine but manual emergency button pressed at T+60s
+
+Each bed generates every 3 seconds:
+{
+  "bed_id": "bed_01",
+  "patient_name": "Alice Dlamini",
+  "age": 67,
+  "gender": "F",
+  "timestamp": "ISO8601",
+  "heart_rate": 72,
+  "spo2": 98,
+  "systolic_bp": 118,
+  "diastolic_bp": 76,
+  "respiratory_rate": 16,
+  "temperature": 36.8,
+  "voice_distress_score": 0.1,
+  "posture_score": 0.95,
+  "bed_pressure": 0.88,
+  "room_co2_ppm": 520
+}
+
+Include realistic noise (±2–3% random variation per reading).
+Include random deterioration logic: James drops SpO2 continuously. Priya's HR spikes at random intervals. Moses fires a manual_trigger=true event after 60 seconds.
+
+====================
+BACKEND (FastAPI)
+====================
+
+1. DATA INGESTION
+- Ingest simulated vitals from Edge Node every 2–3 seconds
+- Maintain in-memory store of last 10 minutes of readings per bed (rolling window)
+- WebSocket endpoint: GET /ws/vitals — streams all bed updates to connected frontends in real time
+
+2. PATIENT STATE ENGINE (Core IP #1)
+- Compute per-patient "vital fingerprint baseline" from first 10 readings (mean + std per metric)
+- Track trend direction: "stable", "rising", "falling" per vital over last 5 readings
+- Output a "twin_state" object per bed every update:
+  {
+    "status": "stable" | "warning" | "critical",
+    "primary_issue": null | "respiratory" | "cardiac" | "manual",
+    "deterioration_score": 0.0–1.0,
+    "predicted_critical_minutes": null | integer,
+    "twin_color": "green" | "amber" | "red",
+    "twin_pulse_rate": 1.0 (normal) to 3.0 (fast/irregular),
+    "twin_glow_zone": null | "chest" | "heart" | "full_body",
+    "swarm_validated": true | false,
+    "why_explanation": "SpO2 dropped from 95% to 87% over 4 minutes",
+    "recommended_actions": ["Increase O2 to 4L/min", "Call rapid response"]
+  }
+
+3. DETECTION ENGINE (Rule-based MVP)
+Trigger WARNING if:
+- SpO2 < 94% for > 20 seconds
+- HR > 120 or HR < 45
+- Respiratory rate > 24 or < 8
+- Systolic BP > 180 or < 85
+- Voice distress score > 0.6
+- manual_trigger = true
+
+Trigger CRITICAL if:
+- SpO2 < 90% for > 30 seconds
+- HR > 140 or HR < 40
+- Systolic BP > 200 or < 70
+- deterioration_score > 0.75 (trend-based)
+- manual_trigger = true (always critical)
+
+Trend logic: if any vital has dropped/risen for 5 consecutive readings, mark trend as "deteriorating" and estimate minutes to critical threshold using linear extrapolation.
+
+4. SWARM ENGINE (Core IP #2)
+When a WARNING or CRITICAL fires on any bed:
+- Check room_co2_ppm across all beds. If 3+ beds show elevated CO2 simultaneously, mark swarm_validated=false and add note: "Possible environmental cause — room-wide CO2 elevated. Verify before escalating."
+- Otherwise mark swarm_validated=true
+- Add a "swarm_note" field to the alert explaining the validation result
+
+5. COGNITIVE LOAD ROUTER (Core IP #3)
+Maintain a simple staff roster:
+[
+  {"id": "nurse_01", "name": "Nomsa Khumalo", "role": "nurse", "active_alerts": 0, "shift_hours": 4},
+  {"id": "nurse_02", "name": "David Nkosi", "role": "nurse", "active_alerts": 1, "shift_hours": 6},
+  {"id": "dr_01", "name": "Dr Thabo Sithole", "role": "doctor", "active_alerts": 0, "shift_hours": 2}
+]
+When an alert fires, assign it to the nurse with the lowest active_alerts count. If no response within 45 seconds, auto-escalate to doctor. Add "assigned_to" and "escalated_to" fields to alerts. Increment/decrement active_alerts as alerts are accepted or resolved.
+
+6. IMMUTABLE EVENT LOG
+Append-only SQLite table (or in-memory list): every detection, alert, escalation, manual trigger, and intervention logged with timestamp + bed_id + staff_id + event_type + details. REST endpoint: GET /api/log returns last 50 events as JSON.
+
+7. ALERT ORCHESTRATION
+REST endpoint: POST /api/alert/accept — body: {alert_id, staff_id} — marks accepted, decrements load
+REST endpoint: POST /api/alert/escalate — body: {alert_id} — escalates to doctor
+REST endpoint: POST /api/manual_trigger — body: {bed_id} — fires manual Code Blue
+REST endpoint: GET /api/state — returns full current state of all 4 beds including twin_state
+
+8. OFFLINE SIMULATION
+Add a global flag: network_disconnected = false
+REST endpoint: POST /api/toggle_offline — toggles this flag
+When offline=true: backend keeps running, detections keep firing, but add a field "offline_mode": true to all WebSocket messages. Frontend shows an offline banner but alerts still display.
+
+====================
+FRONTEND (React CDN or plain HTML/JS — single file preferred)
+====================
+
+OVERALL STYLE:
+- Dark medical theme: background #0a0f1a, accent #00c4a7 (teal), danger #e84b4b, warning #f5a623
+- Clean, minimal — this is for nurses and doctors under stress, not developers
+- Font: system-ui or Inter (CDN)
+- Fully responsive
+
+SCREEN 1 — WARD DASHBOARD (default view):
+4-bed grid. Each bed card shows:
+- Patient name, age, gender, bed number
+- Status badge: STABLE (green) / WARNING (amber) / CRITICAL (red, pulsing)
+- Live vitals readout: HR, SpO2, BP, RR updating in real time
+- The LIVING REFLECTION TWIN (the star): an SVG/Canvas humanoid silhouette, ~120px tall per card
+  - Twin is always visible and always reacting:
+    - Stable: calm blue outline, slow gentle chest rise animation
+    - Warning: amber glow on relevant zone (chest for respiratory, heart for cardiac), pulse rate increases
+    - Critical: red pulsing glow, irregular chest animation, whole-body flush for sepsis scenario
+  - Chest area pulses at the patient's actual heart rate (use HR to drive animation speed)
+  - When SpO2 drops, the twin's fill colour shifts from healthy (#a8d8a8) toward grey-blue (#7090b0)
+  - When HR is high, the chest pulse animation accelerates proportionally
+  - A small "WHY" tooltip on hover shows the twin_state.why_explanation
+- Assigned staff name shown bottom of card
+- Click any bed card to go to the Alert Detail screen for that bed
+
+SCREEN 2 — ALERT DETAIL (shown on click or when critical alert fires for a bed):
+Full-screen alert view for one patient. Show:
+- Large status banner at top: "CRITICAL — BED 2 — JAMES NKOSI" in red if critical
+- Large Living Reflection Twin (300px): same animated avatar but bigger, more expressive
+  - Chest zone glows and pulses with irregular rhythm for respiratory
+  - Heart zone pulses fast for cardiac
+  - Full-body amber flush for sepsis
+- Live vitals panel (updating every 2s): HR, SpO2, BP, RR, Temp, Voice Distress Score
+- Trend indicators (↑↓→) next to each vital showing direction
+- WHY panel: twin_state.why_explanation in plain English
+- Swarm validation badge: "Swarm validated — isolated patient event" (green) or "Environmental cause possible — verify" (amber)
+- Predicted time to critical: "Estimated critical in 8 minutes" (if applicable)
+- Recommended actions list: each action as a clickable button ("Increase O2 to 4L/min")
+- Three action buttons: [Accept alert] [Escalate to doctor] [Log intervention]
+- Assigned to: shows staff name and role
+- Back button to return to Ward Dashboard
+
+SCREEN 3 — AR SIMULATION OVERLAY (activated by button on Alert Detail):
+A full-screen dark overlay (rgba 0,0,0,0.92) that simulates AR glasses protocol view:
+- Large Living Reflection Twin in the centre (animated, glowing)
+- Floating protocol steps around it like holographic cards:
+  Step 1: "Confirm airway is clear"
+  Step 2: "Increase O2 flow to 4L/min via mask"
+  Step 3: "Take blood culture x2 peripheral"
+  Step 4: "IV access — 18G or larger"
+  Step 5: "Call rapid response if no improvement in 5 min"
+- Each step can be tapped/clicked to mark complete (strikethrough + green tick)
+- "Exit AR mode" button top right
+
+SCREEN 4 — EVENT LOG (accessible via nav):
+Table showing the last 50 events from GET /api/log
+Columns: Time | Bed | Event type | Patient | Staff | Details
+Colour-coded rows: red=CRITICAL, amber=WARNING, green=ACCEPTED, blue=ESCALATED
+
+NAVIGATION BAR (fixed top):
+- Logo: "Reflection OS" with a small pulsing dot
+- Ward Dashboard | Event Log | [Offline Mode toggle button]
+- Offline mode button: toggles POST /api/toggle_offline — when active, shows "OFFLINE MODE — Edge alerts active" banner in amber across the top
+
+LIVING REFLECTION TWIN VISUAL SPEC:
+Build as an SVG component (reusable, ~120px tall for card, ~300px for detail). Human silhouette with:
+- Head (circle)
+- Neck (rect)
+- Torso (rounded rect) — this is the main zone for chest/respiratory glow
+- Heart zone (small circle overlay on left chest) — pulses for cardiac
+- Arms (two thin rects)
+- Legs (two thin rects)
+Animations (CSS keyframes):
+- "breathe": torso scale Y 1.0→1.04→1.0 at respiratory_rate breaths/min — map RR to animation duration
+- "heartbeat": heart zone scale 1.0→1.15→1.0 at HR beats/min — map HR to animation duration
+- "glow_chest": torso fill cycles between base colour and warning/danger colour
+- "glow_heart": heart zone fill pulses
+- "fullbody_flush": all zones briefly flush amber (for sepsis scenario)
+- Skin colour of the entire silhouette shifts based on SpO2: 98%=healthy warm (#a8e0a0), 90%=pale (#c0c8d8), 84%=dusky blue-grey (#7080a0)
+
+REAL-TIME CONNECTION:
+Connect to WebSocket ws://localhost:8000/ws/vitals on load. Reconnect automatically every 3s if disconnected. On each message, update all 4 bed states simultaneously including Twin animations.
+
+====================
+OFFLINE / LOAD-SHEDDING SIMULATION
+====================
+When offline mode is toggled:
+- Backend keeps generating vitals and detections (edge simulation continues)
+- WebSocket still fires (simulates local edge still running)
+- Frontend shows: amber top banner "OFFLINE MODE — Network disconnected — Edge node operating autonomously"
+- A visual indicator on each bed card: small icon showing "Local edge active"
+- This demonstrates the 72h solar + edge-only operation core architecture principle
+
+====================
+README.md (auto-generate this file)
+====================
+Include:
+1. How to run locally (pip install + uvicorn command + open browser)
+2. Architecture overview: Edge Node → Gateway → Core → App
+3. How to extend to real hardware: swap simulated vitals for Raspberry Pi 5 + Hailo-8L + BLE sensors
+4. How to connect to real MQTT: swap asyncio pub/sub for paho-mqtt + Mosquitto broker
+5. How to integrate with hospital HL7/FHIR: point the Gateway adapter at hospital VLAN
+6. Phase 2 roadmap: TensorFlow Lite edge AI, ARCore glasses, immutable Hyperledger ledger, SA voice model in 11 languages, vital fingerprint baseline AI, NHI FHIR bridge
+7. Patent candidates: Living Reflection Twin interface, swarm false-positive validation, per-patient vital fingerprint, cognitive load routing
+
+====================
+requirements.txt
+====================
+fastapi
+uvicorn[standard]
+paho-mqtt
+websockets
+aiosqlite
+python-multipart
+
+====================
+DEMO SCENARIOS TO WORK OUT OF THE BOX
+====================
+When the app loads, all 4 beds should immediately be live and updating:
+- Bed 1 (Alice): Green Twin, calm breathing, all vitals normal
+- Bed 2 (James): Within 30 seconds, Twin starts shifting amber as SpO2 drops. Within 90 seconds, Twin goes full red critical with pulsing chest glow. Alert fires. Swarm validated note appears.
+- Bed 3 (Priya): Twin shows rapid heartbeat pulse. WARNING state. Heart zone glowing amber.
+- Bed 4 (Moses): Green for 60 seconds, then manual trigger fires — instant CRITICAL, full red Twin, Code Blue banner.
+
+The demo should be captivating enough to record a 60-second screen video and walk into Netcare Pretoria with it. The Living Reflection Twin changing live — that is the only thing that matters for the pitch. Build it beautifully.
+
+Make all code production-feeling, well-commented, and immediately runnable on Replit with no extra configuration. Prioritise the visual Twin and real-time alert flow above all else.
